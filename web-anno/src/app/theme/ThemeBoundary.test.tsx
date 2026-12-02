@@ -17,10 +17,7 @@ describe('ThemeBoundary', () => {
     ['/review/synthetic-case', 'dark'],
   ])('uses the %s theme on %s', (path, expectedTheme) => {
     render(
-      <MemoryRouter
-        future={{ v7_relativeSplatPath: true, v7_startTransition: true }}
-        initialEntries={[path]}
-      >
+      <MemoryRouter initialEntries={[path]}>
         <ThemeBoundary>
           <p>shell content</p>
         </ThemeBoundary>
