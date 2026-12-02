@@ -19,7 +19,9 @@ includes both the server and `mc` for provisioning and health checks.
 [Elasticsearch 8.19.26](https://www.docker.elastic.co/r/elasticsearch/elasticsearch-wolfi:8.19.26)
 bundles fixed Netty, Jackson, jsoup and LZ4 libraries. Its five Guava modules
 use the checksum-pinned [33.7.2-jre release](https://repo.maven.apache.org/maven2/com/google/guava/guava/33.7.2-jre/)
-and its declared `failureaccess` 1.0.3 dependency. The smoke test verifies the
+and its declared `failureaccess` 1.0.3 dependency. The build tries Google's
+Maven Central mirror and Maven Central in order, and installs a JAR only when
+its SHA-256 matches the pinned value. The smoke test verifies the
 module copies, embedded Jackson, Java futures, compression, index readback,
 SQL and HTML extraction on the packaged JVM.
 
