@@ -107,7 +107,9 @@ function AppRoutes({ initialSession }: { initialSession?: Session }) {
 export function App({ initialEntries, initialSession }: AppProps) {
   const [router] = useState(() => {
     const routes = [{path:'*',element:<AppRoutes initialSession={initialSession}/>}];
-    return initialEntries ? createMemoryRouter(routes,{initialEntries,future:{v7_relativeSplatPath:true}}) : createBrowserRouter(routes,{future:{v7_relativeSplatPath:true}});
+    return initialEntries
+      ? createMemoryRouter(routes, { initialEntries })
+      : createBrowserRouter(routes);
   });
-  return <AppErrorBoundary><RouterProvider router={router} future={{v7_startTransition:true}}/></AppErrorBoundary>;
+  return <AppErrorBoundary><RouterProvider router={router} /></AppErrorBoundary>;
 }
