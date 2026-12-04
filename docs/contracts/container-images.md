@@ -19,11 +19,19 @@ includes both the server and `mc` for provisioning and health checks.
 [Elasticsearch 8.19.26](https://www.docker.elastic.co/r/elasticsearch/elasticsearch-wolfi:8.19.26)
 bundles fixed Netty, Jackson, jsoup and LZ4 libraries. Its five Guava modules
 use the checksum-pinned [33.7.2-jre release](https://repo.maven.apache.org/maven2/com/google/guava/guava/33.7.2-jre/)
-and its declared `failureaccess` 1.0.3 dependency. The build tries Google's
+and its declared `failureaccess` 1.0.3 dependency. The build takes the
+distribution's package fixes with `apk upgrade`; the image pins its OpenSSL 4
+libraries by version, so it re-adds them with `--upgrade` to move them to the
+fixed release as well. Watcher's HTML sanitizer is replaced in place by the
+checksum-pinned
+[20260101.1 release](https://repo.maven.apache.org/maven2/com/googlecode/owasp-java-html-sanitizer/owasp-java-html-sanitizer/20260101.1/),
+which loads its `java8-shim` and `java10-shim` companions by name; both are
+installed beside it in `modules/x-pack-watcher/`. The build tries Google's
 Maven Central mirror and Maven Central in order, and installs a JAR only when
 its SHA-256 matches the pinned value. The smoke test verifies the
 module copies, embedded Jackson, Java futures, compression, index readback,
-SQL and HTML extraction on the packaged JVM.
+SQL and HTML extraction on the packaged JVM, as well as the sanitizer and shim
+hashes, the OpenSSL package versions and Watcher-style sanitizer calls.
 
 The server includes [Pillow 13.0.0](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html)
 for the existing Python 3.11 OCR and attachment paths. The Node build emits
@@ -34,7 +42,7 @@ come from the target architecture.
 | --- | --- | --- | --- | --- |
 | PostgreSQL | `miap/postgres:16.16-alpine3.24` | `postgres:16.16-alpine3.24` | `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d` | `docker/postgres/Dockerfile` |
 | Orthanc | `miap/orthanc:26.9.0-os-20261126` | `orthancteam/orthanc` | `sha256:1ca07ad4a70f67f815e55a558e76718d572ed9d0571268a3fbc1516a9155c5ca` | `docker/orthanc/Dockerfile` |
-| MinIO | `miap/minio:2026-11-23-hardened` | `cgr.dev/chainguard/minio` | `sha256:f6243be11aaaa2fe654d260558e2b3fcef50135e78a3abfd0db802b13444f059` | `docker/minio/Dockerfile` |
+| MinIO | `miap/minio:2026-11-23-hardened` | `cgr.dev/chainguard/minio` | `sha256:33c0bd052ced5ed23feb802e08c43dc241129ceeccec4182be87fdfb7cccfcf7` | `docker/minio/Dockerfile` |
 | Redis | `miap/redis:7.4.12-alpine3.22` | `redis:7.4.12-alpine3.22` | `sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe` | `docker/redis/Dockerfile` |
 | Elasticsearch | `miap/elasticsearch:8.19.26-hardened` | `docker.elastic.co/elasticsearch/elasticsearch-wolfi:8.19.26` | `sha256:1c58031eac1f9482d670fb0766c166f723eca098f1394477e63d2b9428ad6ace` | `docker/elasticsearch/Dockerfile` |
 | Server | `miap/server:wp16-20261126` | `ubuntu:26.04` | `sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db` | `deploy/server/Dockerfile` |
@@ -193,3 +201,46 @@ are retained under ignored `reports/minio-security-20261012/`; remote evidence
 is the current PR checks. Existing services and volumes are not replaced.
 Reverting the image reintroduces the finding; this forward-upgrade test does
 not establish that data written by the new version supports downgrade.
+
+On 2026-12-04, the Security run for #71 reported nine fixed HIGH findings in
+the pinned Elasticsearch base image: CVE-2026-107494 and CVE-2026-124709 in
+`openssl-3.5-libcrypto`, `openssl-3.5-libssl`, `openssl-4.0-libcrypto` and
+`openssl-4.0-libssl`, and CVE-2025-66021 in Watcher's
+`owasp-java-html-sanitizer` 20211018.2. The hardened image now runs
+`apk upgrade` and re-adds the version-pinned OpenSSL 4 libraries with
+`--upgrade`; `/etc/apk/world` keeps their names without the old pins. The
+sanitizer JAR is replaced in place with 20260101.1, keeping its bundled path.
+That release fails with `NoClassDefFoundError: org/owasp/shim/Java8Shim`
+unless its two shims are on the module classpath, so the build installs them
+next to the sanitizer and stops if the old JAR path is missing or shim JARs
+already exist. Maven Central's published SHA-256 and SHA-512 were checked
+before pinning SHA-256, and Google's mirror served identical bytes. No scan
+threshold or ignore rule changed; the source digest and runtime user are
+unchanged.
+
+The Security run on the first revision of this fix then reported the same two
+OpenSSL findings in the hardened MinIO image's `openssl-4.0-libcrypto`
+4.0.3-r8. That image ships no package manager, so the MinIO source digest now
+points to Chainguard's rebuilt image. Its `minio` 0.20261123.001037-r1 and
+`mc` 0.20250813.083541-r29 packages keep their versions,
+`openssl-4.0-libcrypto` is 4.0.4-r0, and the 23-package set is identical on
+amd64 and arm64. The hardened image tag is unchanged, so a local copy of that
+tag has to be rebuilt before it picks up the change.
+
+Local verification (2026-12-04, macOS arm64 Docker Desktop): the arm64 image
+built and `python3 scripts/verify-elasticsearch-image.py … linux/arm64`
+passed. A control image built from the same Dockerfile without the two shims
+failed to start with the `NoClassDefFoundError` above under both the CI smoke
+settings and a configured email account, so the existing readiness check
+covers the module classpath. With the shims, a manually executed watch with an
+HTML email body reached the SMTP connection step and failed only on the
+unavailable server. The MinIO candidate ran the same isolated smoke as the
+previous image on a disposable volume: the `mc ready local` probe, bucket
+creation, authenticated and anonymous object upload/download, anonymous write
+denial under the download policy and anonymous read denial under the private
+policy, a sub-account with an attached policy, and readback after a container
+restart. Both images produced the same results. The local Trivy scan did not
+complete because the vulnerability database download failed; the remote
+checks on the PR are the scan evidence. Existing running containers and data
+volumes are not replaced. Reverting the change reintroduces the blocked
+findings.
