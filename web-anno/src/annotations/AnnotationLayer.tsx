@@ -9,7 +9,7 @@ import { brushStroke, clampPoint, frameMask, inside, measurement, polygonValid, 
 type Controls=Awaited<ReturnType<typeof mountFrame>>;
 interface Props {
  colorIds?:string[]; opacity?:number; controls:Controls; annotations:Annotation[]; comparison?:Annotation[]; comparisonColor?:string; frame:number; selected?:string; hidden:Set<string>; locked:Set<string>;
- hintPoints?:{x:number;y:number;label:0|1}[]; createNew?:boolean; tool:DrawingTool; diameter:number; erase:boolean; freehand:boolean; disabled:boolean; navigation?:boolean; isActive?():boolean;
+ hintPoints?:{x:number;y:number;label:0|1}[]; createNew?:boolean; aiMode?:boolean; tool:DrawingTool; diameter:number; erase:boolean; freehand:boolean; disabled:boolean; navigation?:boolean; isActive?():boolean;
  onSelect(id:string):void; onDelete?(id:string):void; onCreate(tool:Annotation['tool'],geometry:Geometry):void; onChange(id:string,geometry:Geometry):void;
 }
 function vertices(a:Annotation,frame:number):Point[]{
@@ -89,7 +89,7 @@ export function AnnotationLayer(p:Props){
   const ids=p.colorIds??[...new Set([...p.annotations,...(p.comparison??[])].map(a=>a.id))];
   const color=(id:string)=>objectColor(ids.indexOf(id));
   ctx.save();ctx.globalAlpha=p.comparisonColor ? 0.85 : 0.45;ctx.setLineDash([6,4]);
-  (p.comparison??[]).filter(a=>!p.hidden.has(a.id)&&p.frame>=a.frame_start&&p.frame<=a.frame_end).forEach(a=>draw(a,p.comparisonColor??color(a.id),!!p.comparisonColor));
+  (p.comparison??[]).filter(a=>!p.hidden.has(a.id)&&p.frame>=a.frame_start&&p.frame<=a.frame_end).forEach(a=>draw(a,p.comparisonColor??color(a.id),!!p.comparisonColor&&!!p.aiMode));
   ctx.restore();
   visible.forEach(a=>draw(gesture.current?.id===a.id&&gesture.current.geometry?{...a,geometry:gesture.current.geometry}:a,color(a.id)));
   for (const point of p.hintPoints ?? []) {
@@ -119,7 +119,7 @@ export function AnnotationLayer(p:Props){
  const targetAt=(q:Point)=>{const selected=visible.find(a=>a.id===p.selected);return selected&&hit(selected,q)?selected:[...visible].reverse().find(a=>hit(a,q));};
  return <><canvas ref={canvas} aria-label="标注绘图层" tabIndex={0} style={{position:'absolute',inset:0,width:'100%',height:'100%',touchAction:'none',opacity:p.opacity??1}}
   onContextMenu={e=>{
-   e.preventDefault();if(p.createNew||p.isActive?.()===false)return;const a=targetAt(point(e));if(!a||!p.onDelete)return;
+   e.preventDefault();if(p.aiMode||p.isActive?.()===false)return;const a=targetAt(point(e));if(!a||!p.onDelete)return;
    e.stopPropagation();p.onSelect(a.id);gesture.current=undefined;
    const rect=e.currentTarget.getBoundingClientRect();setMenu({id:a.id,x:Math.max(0,Math.min(e.clientX-rect.left,rect.width-160)),y:Math.max(0,Math.min(e.clientY-rect.top,rect.height-90))});
   }} onPointerDown={e=>{

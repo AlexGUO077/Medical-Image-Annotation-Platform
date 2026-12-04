@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Header, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AccessTokenGuard } from '../auth/access-token.guard';
 import type { AuthenticatedRequest } from '../auth/auth.models';
 import { AiSegmentService } from './ai-segment.service';
@@ -7,6 +7,15 @@ import { AiSegmentService } from './ai-segment.service';
 @UseGuards(AccessTokenGuard)
 export class AiController {
   constructor(private readonly segmentation: AiSegmentService) {}
+
+  @Get('segment/availability')
+  @Header('Cache-Control', 'no-store, private')
+  @Header('Referrer-Policy', 'no-referrer')
+  @Header('X-Content-Type-Options', 'nosniff')
+  availability(@Query() query: Record<string, unknown>) {
+    if (Object.keys(query).length) throw new BadRequestException('AI 分割接口不接受查询参数');
+    return { enabled: this.segmentation.available() };
+  }
 
   @Post('segment')
   @Header('Cache-Control', 'no-store, private')

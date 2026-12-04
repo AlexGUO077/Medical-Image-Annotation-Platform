@@ -51,6 +51,21 @@ function result(value: unknown): AiSegmentResult | undefined {
 }
 
 export const aiApi = {
+  async availability(token: string, signal: AbortSignal): Promise<boolean> {
+    const response = await fetch('/api/ai/segment/availability', {
+      method: 'GET',
+      signal,
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.headers.get('content-type')?.includes('application/json')) {
+      throw new AiRequestError(response.status, 'AI 分割响应格式无效');
+    }
+    const data = await response.json();
+    if (!response.ok) throw new AiRequestError(response.status, typeof data.message === 'string' ? data.message : 'AI 分割状态查询失败');
+    return data.enabled === true;
+  },
   async segment(token: string, signal: AbortSignal, body: AiSegmentRequest): Promise<AiSegmentResult> {
     const response = await fetch('/api/ai/segment', {
       method: 'POST',

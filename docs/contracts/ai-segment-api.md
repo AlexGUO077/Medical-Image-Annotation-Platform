@@ -1,6 +1,12 @@
 # AI 辅助分割接口（MedSAM2 原型）
 
-依据 [D-47](../decisions/D-47-ai-segmentation-medsam2.md)。2026-12-04 按仓库外实验原型原样入库，未新增能力。仅在显式启用且本机配置了模型时开放；演示实例和开发实例的容器化部署不启用。响应 `Cache-Control: no-store, private`。
+依据 [D-47](../decisions/D-47-ai-segmentation-medsam2.md)。2026-12-04 按仓库外实验原型入库，未新增分割能力。仅在显式启用且本机配置了模型时开放；演示实例和开发实例的容器化部署不启用。响应 `Cache-Control: no-store, private`。
+
+## 可用性查询
+
+`GET /api/ai/segment/availability`，需要登录，不接受查询参数，返回 `{ "enabled": true }` 或 `{ "enabled": false }`。
+
+`enabled` 为 true 表示本实例已配置开关、模型目录、权重路径和两档限流参数，即 `POST /api/ai/segment` 不会因配置缺失返回 503。它不检查账号权限、病例、Redis 和模型进程。工作台仅在 `enabled` 为 true 且病例 `source` 为 `synthetic` 时显示“AI”入口；查询失败按 false 处理。
 
 ## 请求
 

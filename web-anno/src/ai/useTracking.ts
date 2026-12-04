@@ -10,8 +10,9 @@ type Seed = { frame: number; box: AiBox; points: AiPoint[] };
 export type LayerRange = [number, number];
 
 export function useTracking(token: string, caseId: string, series: Series | undefined,
-  window: FrameWindow | null, editable: boolean) {
+  window: FrameWindow | null, editable: boolean, supported: boolean) {
   const [mode, setMode] = useState<Mode>('off');
+  const [available, setAvailable] = useState(false);
   const [pending, setPending] = useState<'single' | 'tracking'>();
   const [preview, setPreview] = useState<Annotation>();
   const [seed, setSeed] = useState<Seed>();
@@ -35,6 +36,18 @@ export function useTracking(token: string, caseId: string, series: Series | unde
     clear();
     return () => request.current?.abort();
   }, [token, caseId, series?.id, window?.center, window?.width, editable]);
+
+  // The toolbar offers the tool only after the server reports it as configured; a failed check leaves it unavailable.
+  useEffect(() => {
+    setAvailable(false);
+    if (!supported) return;
+    const controller = new AbortController();
+    aiApi.availability(token, controller.signal).then(
+      value => { if (!controller.signal.aborted) setAvailable(value); },
+      () => { if (!controller.signal.aborted) setAvailable(false); },
+    );
+    return () => controller.abort();
+  }, [token, supported]);
 
   async function predict(next: Seed, tracking?: LayerRange) {
     if (!editable || !series || request.current) return;
@@ -81,7 +94,7 @@ export function useTracking(token: string, caseId: string, series: Series | unde
   }
 
   return {
-    mode, setMode, pending, preview, seed, range, setRange, visible, setVisible, error, clear,
+    mode, setMode, available, pending, preview, seed, range, setRange, visible, setVisible, error, clear,
     box(frame: number, box: AiBox) { if (mode === 'box') void predict({ frame, box, points: [] }); },
     placePoint,
     undoPoint() { if (seed?.points.length) void predict({ ...seed, points: seed.points.slice(0, -1) }); },

@@ -90,6 +90,32 @@ it('opens no deletion menu on blank image pixels and closes the menu with Escape
   fireEvent.contextMenu(canvas,{clientX:50,clientY:50});click(canvas,50,50);
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 });
+function comparisonAlphas(extra:Partial<Props>){
+  let image:Uint8ClampedArray|undefined;
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(()=>new Proxy({
+    measureText:(text:string)=>({width:text.length*8}),
+    createImageData:(width:number,height:number)=>{image=new Uint8ClampedArray(width*height*4);return {data:image};},
+  },{get:(target,key)=>key in target?Reflect.get(target,key):()=>{}}) as unknown as CanvasRenderingContext2D);
+  const reference:Annotation={...point,tool:'brush',geometry:brushStroke(undefined,controls.geometry,[50,50],[70,50],10,false)};
+  show({annotations:[],comparison:[reference],comparisonColor:'#77DAC2',...extra});
+  return new Set(Array.from(image!).filter((_,i)=>i%4===3));
+}
+it('keeps the reference contour translucent outside AI mode',()=>{
+  expect(comparisonAlphas({createNew:true})).toEqual(new Set([0,85]));
+});
+it('keeps the context menu available while adding outside AI mode',()=>{
+  const brush:Annotation={...point,tool:'brush',geometry:brushStroke(undefined,controls.geometry,[50,50],[70,50],10,false)};
+  fireEvent.contextMenu(show({annotations:[brush],createNew:true}),{clientX:60,clientY:50});
+  expect(screen.getByRole('menuitem',{name:'删除对象'})).toBeInTheDocument();
+});
+it('outlines the preview in AI mode',()=>{
+  expect(comparisonAlphas({aiMode:true,createNew:true})).toEqual(new Set([0,45,255]));
+});
+it('keeps the context menu closed in AI mode',()=>{
+  const brush:Annotation={...point,tool:'brush',geometry:brushStroke(undefined,controls.geometry,[50,50],[70,50],10,false)};
+  fireEvent.contextMenu(show({annotations:[brush],createNew:true,aiMode:true}),{clientX:60,clientY:50});
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+});
 it.each(['start','double','enter','button'])('finishes a polygon exactly once via %s and leaves drawing mode',method=>{
   const canvas=show({annotations:[],tool:'polygon'});
   click(canvas,100,100);click(canvas,200,100);click(canvas,150,200);

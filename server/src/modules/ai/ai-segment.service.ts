@@ -36,6 +36,8 @@ interface SeriesRow {
 const increment = `local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('PEXPIRE',KEYS[1],ARGV[1]); end; return n`;
 const MODEL_INPUT = 512;
 const MAX_PROPAGATION_FRAMES = 256;
+const RATE_KEYS = ['AI_SEGMENT_RATE_WINDOW_SECONDS', 'AI_SEGMENT_RATE_MAX',
+  'AI_SEGMENT_PROPAGATE_RATE_WINDOW_SECONDS', 'AI_SEGMENT_PROPAGATE_RATE_MAX'];
 
 @Injectable()
 export class AiSegmentService {
@@ -85,6 +87,14 @@ export class AiSegmentService {
       load_ms: outcome.load_ms,
       inference_ms: outcome.inference_ms,
     };
+  }
+
+  // Read by the workbench to decide whether the tool is offered; touches nothing but the configuration.
+  available(): boolean {
+    return this.enabled() && RATE_KEYS.every(key => {
+      const value = Number(process.env[key]);
+      return Number.isSafeInteger(value) && value > 0;
+    });
   }
 
   private enabled(): boolean {

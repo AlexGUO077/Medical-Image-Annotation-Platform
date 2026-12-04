@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { canUpdateBrush, updateTrackedBrush } from './useTracking';
+import { renderHook, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { canUpdateBrush, updateTrackedBrush, useTracking } from './useTracking';
+import { aiApi } from './api';
 import { frameMask } from '../annotations/drawing';
 import type { Annotation } from '../annotations/types';
+import { data } from '../../../test/fixtures/synthetic/viewer-interactions';
+
+vi.mock('./api', () => ({ aiApi: { availability: vi.fn(), segment: vi.fn() } }));
 
 function brush(id: string, key: number, start: number, end: number, rle: number[]): Annotation {
   return { id, series_id:'axial', tool:'brush', frame_start:start, frame_end:end, key_frame_index:key,
@@ -25,5 +30,28 @@ describe('updating a reviewed tracking interval', () => {
     expect(canUpdateBrush(old,{...patch,series_id:'other'})).toBe(false);
     expect(canUpdateBrush(old,{...patch,window_preset:null})).toBe(false);
     expect(canUpdateBrush(old,brush('preview',9,8,10,[0,4]))).toBe(false);
+  });
+});
+
+describe('offering the tool on the workbench', () => {
+  const track = (supported: boolean) => renderHook(() => useTracking('token', 'case', data.series[0], null, true, supported));
+
+  it('offers the tool only for a supported case and only after the server reports it as enabled', async () => {
+    vi.mocked(aiApi.availability).mockResolvedValue(true);
+    const { result, unmount } = track(true);
+    expect(result.current.available).toBe(false);
+    await waitFor(() => expect(result.current.available).toBe(true));
+    expect(aiApi.availability).toHaveBeenCalledExactlyOnceWith('token', expect.any(AbortSignal));
+    unmount();
+    vi.mocked(aiApi.availability).mockClear();
+    expect(track(false).result.current.available).toBe(false);
+    expect(aiApi.availability).not.toHaveBeenCalled();
+  });
+
+  it('keeps the tool unavailable when the check fails', async () => {
+    vi.mocked(aiApi.availability).mockRejectedValue(new Error('登录已失效'));
+    const { result } = track(true);
+    await waitFor(() => expect(aiApi.availability).toHaveBeenCalledOnce());
+    expect(result.current.available).toBe(false);
   });
 });
