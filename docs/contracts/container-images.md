@@ -42,7 +42,7 @@ come from the target architecture.
 | --- | --- | --- | --- | --- |
 | PostgreSQL | `miap/postgres:16.16-alpine3.24` | `postgres:16.16-alpine3.24` | `sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d` | `docker/postgres/Dockerfile` |
 | Orthanc | `miap/orthanc:26.9.0-os-20261126` | `orthancteam/orthanc` | `sha256:1ca07ad4a70f67f815e55a558e76718d572ed9d0571268a3fbc1516a9155c5ca` | `docker/orthanc/Dockerfile` |
-| MinIO | `miap/minio:2026-11-23-hardened` | `cgr.dev/chainguard/minio` | `sha256:f6243be11aaaa2fe654d260558e2b3fcef50135e78a3abfd0db802b13444f059` | `docker/minio/Dockerfile` |
+| MinIO | `miap/minio:2026-11-23-hardened` | `cgr.dev/chainguard/minio` | `sha256:33c0bd052ced5ed23feb802e08c43dc241129ceeccec4182be87fdfb7cccfcf7` | `docker/minio/Dockerfile` |
 | Redis | `miap/redis:7.4.12-alpine3.22` | `redis:7.4.12-alpine3.22` | `sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe` | `docker/redis/Dockerfile` |
 | Elasticsearch | `miap/elasticsearch:8.19.26-hardened` | `docker.elastic.co/elasticsearch/elasticsearch-wolfi:8.19.26` | `sha256:1c58031eac1f9482d670fb0766c166f723eca098f1394477e63d2b9428ad6ace` | `docker/elasticsearch/Dockerfile` |
 | Server | `miap/server:wp16-20261126` | `ubuntu:26.04` | `sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db` | `deploy/server/Dockerfile` |
@@ -218,6 +218,15 @@ before pinning SHA-256, and Google's mirror served identical bytes. No scan
 threshold or ignore rule changed; the source digest and runtime user are
 unchanged.
 
+The Security run on the first revision of this fix then reported the same two
+OpenSSL findings in the hardened MinIO image's `openssl-4.0-libcrypto`
+4.0.3-r8. That image ships no package manager, so the MinIO source digest now
+points to Chainguard's rebuilt image. Its `minio` 0.20261123.001037-r1 and
+`mc` 0.20250813.083541-r29 packages keep their versions,
+`openssl-4.0-libcrypto` is 4.0.4-r0, and the 23-package set is identical on
+amd64 and arm64. The hardened image tag is unchanged, so a local copy of that
+tag has to be rebuilt before it picks up the change.
+
 Local verification (2026-12-04, macOS arm64 Docker Desktop): the arm64 image
 built and `python3 scripts/verify-elasticsearch-image.py … linux/arm64`
 passed. A control image built from the same Dockerfile without the two shims
@@ -225,7 +234,13 @@ failed to start with the `NoClassDefFoundError` above under both the CI smoke
 settings and a configured email account, so the existing readiness check
 covers the module classpath. With the shims, a manually executed watch with an
 HTML email body reached the SMTP connection step and failed only on the
-unavailable server. The local Trivy scan did not complete because the
-vulnerability database download failed; the remote checks on the PR are the
-scan evidence. Existing running containers and data volumes are not replaced.
-Reverting the change reintroduces the blocked findings.
+unavailable server. The MinIO candidate ran the same isolated smoke as the
+previous image on a disposable volume: the `mc ready local` probe, bucket
+creation, authenticated and anonymous object upload/download, anonymous write
+denial under the download policy and anonymous read denial under the private
+policy, a sub-account with an attached policy, and readback after a container
+restart. Both images produced the same results. The local Trivy scan did not
+complete because the vulnerability database download failed; the remote
+checks on the PR are the scan evidence. Existing running containers and data
+volumes are not replaced. Reverting the change reintroduces the blocked
+findings.
