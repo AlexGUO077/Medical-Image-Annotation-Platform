@@ -15,7 +15,7 @@ async function bootstrap() {
     .map((origin) => origin.trim())
     .filter(Boolean);
   app.enableCors({ origin: origins, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] });
-  await app.listen(Number(process.env.PORT ?? '3000'));
+  await app.listen(Number(process.env.PORT ?? '3000'), process.env.API_BIND_HOST ?? '0.0.0.0');
 }
 
 void bootstrap();

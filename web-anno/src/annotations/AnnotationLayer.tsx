@@ -9,7 +9,7 @@ import { brushStroke, clampPoint, frameMask, inside, measurement, polygonValid, 
 type Controls=Awaited<ReturnType<typeof mountFrame>>;
 interface Props {
  colorIds?:string[]; opacity?:number; controls:Controls; annotations:Annotation[]; comparison?:Annotation[]; comparisonColor?:string; frame:number; selected?:string; hidden:Set<string>; locked:Set<string>;
- createNew?:boolean; tool:DrawingTool; diameter:number; erase:boolean; freehand:boolean; disabled:boolean; navigation?:boolean; isActive?():boolean;
+ hintPoints?:{x:number;y:number;label:0|1}[]; createNew?:boolean; tool:DrawingTool; diameter:number; erase:boolean; freehand:boolean; disabled:boolean; navigation?:boolean; isActive?():boolean;
  onSelect(id:string):void; onDelete?(id:string):void; onCreate(tool:Annotation['tool'],geometry:Geometry):void; onChange(id:string,geometry:Geometry):void;
 }
 function vertices(a:Annotation,frame:number):Point[]{
@@ -61,7 +61,7 @@ export function AnnotationLayer(p:Props){
   const ctx=el.getContext('2d');if(!ctx)return;ctx.scale(dpr,dpr);let invalidMask=false;
   const project=(point:Point)=>p.controls.toCanvas(...point);
   const path=(points:Point[],close=false)=>{if(!points.length)return;ctx.beginPath();points.forEach((point,i)=>{const q=project(point);if(i)ctx.lineTo(...q);else ctx.moveTo(...q);});if(close)ctx.closePath();ctx.stroke();};
-  const draw=(a:Annotation,color:string)=>{
+  const draw=(a:Annotation,color:string,outline=false)=>{
    const corners=vertices(a,p.frame);
    let labelPoint=corners[0];
    ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=a.id===p.selected?3:2;ctx.shadowColor='#000';ctx.shadowBlur=2;
@@ -69,7 +69,16 @@ export function AnnotationLayer(p:Props){
     const mask=frameMask(a,p.frame);if(!mask)return;if(mask.width!==p.controls.geometry.width||mask.height!==p.controls.geometry.height){invalidMask=true;return;}const pixels=decodeMaskInto(mask,new Uint8Array(p.controls.geometry.width*p.controls.geometry.height));
     const first=pixels.findIndex(value=>value>0);if(first>=0)labelPoint=[first%mask.width,Math.floor(first/mask.width)];
     const off=document.createElement('canvas');off.width=mask.width;off.height=mask.height;const c=off.getContext('2d')!;const image=c.createImageData(mask.width,mask.height);
-    pixels.forEach((value,i)=>{if(value){image.data[i*4]=parseInt(color.slice(1,3),16);image.data[i*4+1]=parseInt(color.slice(3,5),16);image.data[i*4+2]=parseInt(color.slice(5,7),16);image.data[i*4+3]=85;}});c.putImageData(image,0,0);
+    const red=parseInt(color.slice(1,3),16),green=parseInt(color.slice(3,5),16),blue=parseInt(color.slice(5,7),16);
+    pixels.forEach((value,i)=>{
+     if(!value)return;
+     const offset=i*4;image.data[offset]=red;image.data[offset+1]=green;image.data[offset+2]=blue;
+     if(outline){
+      const column=i%mask.width;
+      const edge=column===0||column===mask.width-1||!pixels[i-1]||!pixels[i+1]||!pixels[i-mask.width]||!pixels[i+mask.width];
+      image.data[offset+3]=edge?255:45;
+     }else image.data[offset+3]=85;
+    });c.putImageData(image,0,0);
     const o=project([0,0]),x=project([1,0]),y=project([0,1]);ctx.save();ctx.transform(x[0]-o[0],x[1]-o[1],y[0]-o[0],y[1]-o[1],o[0],o[1]);ctx.drawImage(off,0,0);ctx.restore();
    }else if(a.tool==='point'){for(const point of corners){const q=project(point);ctx.beginPath();ctx.arc(q[0],q[1],5,0,Math.PI*2);ctx.stroke();}}
    else path(corners,true);
@@ -80,9 +89,15 @@ export function AnnotationLayer(p:Props){
   const ids=p.colorIds??[...new Set([...p.annotations,...(p.comparison??[])].map(a=>a.id))];
   const color=(id:string)=>objectColor(ids.indexOf(id));
   ctx.save();ctx.globalAlpha=p.comparisonColor ? 0.85 : 0.45;ctx.setLineDash([6,4]);
-  (p.comparison??[]).filter(a=>!p.hidden.has(a.id)&&p.frame>=a.frame_start&&p.frame<=a.frame_end).forEach(a=>draw(a,p.comparisonColor??color(a.id)));
+  (p.comparison??[]).filter(a=>!p.hidden.has(a.id)&&p.frame>=a.frame_start&&p.frame<=a.frame_end).forEach(a=>draw(a,p.comparisonColor??color(a.id),!!p.comparisonColor));
   ctx.restore();
   visible.forEach(a=>draw(gesture.current?.id===a.id&&gesture.current.geometry?{...a,geometry:gesture.current.geometry}:a,color(a.id)));
+  for (const point of p.hintPoints ?? []) {
+   const [x,y]=project([point.x,point.y]);ctx.save();ctx.shadowBlur=0;ctx.fillStyle=point.label?'#19745e':'#a53733';
+   ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.stroke();
+   ctx.beginPath();ctx.moveTo(x-3,y);ctx.lineTo(x+3,y);
+   if(point.label){ctx.moveTo(x,y-3);ctx.lineTo(x,y+3);}ctx.stroke();ctx.restore();
+  }
   const g=gesture.current;
   if(g?.geometry&&!g.id&&['point','box','brush','polygon'].includes(p.tool))draw({id:'preview',tool:p.tool as Annotation['tool'],geometry:g.geometry,key_frame_index:p.frame} as Annotation,'#FFFFFF');
   ctx.strokeStyle='#fff';ctx.lineWidth=2;path(polygon);if(polygon.length&&cursor)path([polygon.at(-1)!,cursor]);
@@ -104,7 +119,7 @@ export function AnnotationLayer(p:Props){
  const targetAt=(q:Point)=>{const selected=visible.find(a=>a.id===p.selected);return selected&&hit(selected,q)?selected:[...visible].reverse().find(a=>hit(a,q));};
  return <><canvas ref={canvas} aria-label="标注绘图层" tabIndex={0} style={{position:'absolute',inset:0,width:'100%',height:'100%',touchAction:'none',opacity:p.opacity??1}}
   onContextMenu={e=>{
-   e.preventDefault();if(p.isActive?.()===false)return;const a=targetAt(point(e));if(!a||!p.onDelete)return;
+   e.preventDefault();if(p.createNew||p.isActive?.()===false)return;const a=targetAt(point(e));if(!a||!p.onDelete)return;
    e.stopPropagation();p.onSelect(a.id);gesture.current=undefined;
    const rect=e.currentTarget.getBoundingClientRect();setMenu({id:a.id,x:Math.max(0,Math.min(e.clientX-rect.left,rect.width-160)),y:Math.max(0,Math.min(e.clientY-rect.top,rect.height-90))});
   }} onPointerDown={e=>{

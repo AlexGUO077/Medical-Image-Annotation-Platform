@@ -418,3 +418,10 @@ body {
 .education-reference-editor summary { cursor: pointer; }
 .education-reference-editor { display: grid; gap: 10px; margin: 8px 0 16px; padding: 12px; }
 .education-reference-editor label { display: grid; gap: 4px; }
+
+.ai-trial-bar { position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%); z-index: 9; display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 6px; background: #1c2734; color: white; white-space: nowrap; }
+.ai-tracking-panel { flex-direction: column; align-items: flex-start; gap: 6px; max-width: calc(100% - 86px); width: max-content; padding: 9px 12px; white-space: normal; }
+.ai-tracking-row { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.ai-tracking-row label { display: inline-flex; align-items: center; gap: 4px; }
+.ai-tracking-row input[type=number] { width: 48px; background: white; color: #162232; border: 0; border-radius: 3px; padding: 2px 3px; }
+.ai-tracking-panel [role=alert] { color: #ffd2c4; }
