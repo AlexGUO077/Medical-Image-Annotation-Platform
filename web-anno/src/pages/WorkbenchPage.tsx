@@ -14,6 +14,8 @@ import { ReviewFeedback } from '../reviews/ReviewFeedback';
 import type { AnnotationRead } from '../annotations/types';
 import type { Annotation, Geometry } from '../annotations/types';
 import type { DrawingTool } from '../annotations/drawing';
+import { useTracking, canUpdateBrush, updateTrackedBrush } from '../ai/useTracking';
+import { TrackingPanel } from '../ai/TrackingPanel';
 import { rankReportCandidates } from '../annotations/report-candidates';
 import { taxonomyApi } from '../taxonomy/api';
 import type { TaxonomyTreeResponse } from '../taxonomy/types';
@@ -109,7 +111,7 @@ function WorkbenchContent({session,data,onExpired}:{session:Session;data:Workben
   useEffect(()=>{const first=data.series[0];setSeriesId(first?.id??'');setWindow(first?.default_window??null);},[data]);
   useEffect(()=>{let live=true;taxonomyApi.tree(session.token).then(value=>{if(live)setDictionary(value);}).catch(e=>{if(live)setDictionaryError(message(e));});return()=>{live=false;};},[session.token]);
   const change=(items:Annotation[])=>{if(!editable)return;undo.current.push(structuredClone(state.annotations));redo.current=[];setHistoryTick(n=>n+1);engine.current?.change(items);};
-  const selectFromCanvas=(id:string)=>{setSelected(id);setTool('select');};
+  const selectFromCanvas=(id:string)=>{ai.clear();setSelected(id);setTool('select');};
   const deleteObject=(id:string)=>{if(!editable||locked.has(id))return;change(state.annotations.filter(a=>a.id!==id));setSelected(current=>current===id?undefined:current);};
   const select=(id:string)=>{selectFromCanvas(id);const a=displayAnnotations.find(a=>a.id===id);if(a){if(a.series_id!==seriesId)setWindow(data.series.find(s=>s.id===a.series_id)?.default_window??null);setSeriesId(a.series_id);setFrame(a.key_frame_index);document.getElementById(`report-sentence-${a.report_sent_ids[0]}`)?.scrollIntoView?.({block:'nearest'});}};
   const objectIds=useRef<string[]>([]);
@@ -120,13 +122,34 @@ function WorkbenchContent({session,data,onExpired}:{session:Session;data:Workben
   const keywords=[part?.name??'',...(part?.synonyms??[]),...(dictionary?.sign_tags.filter(s=>selectedObject?.sign_tag_ids.includes(s.id)).map(s=>s.name)??[])];
   const candidates=rankReportCandidates(data.sentences,keywords);
   const toggle=(setter:typeof setHidden,id:string)=>setter(old=>{const next=new Set(old);if(next.has(id))next.delete(id);else next.add(id);return next;});
+  const series = data.series.find(s => s.id === seriesId);
+  const ai = useTracking(session.token, caseId, series, window, editable, data.case.source === 'synthetic');
+  const aiMode = ai.mode !== 'off';
+  const aiPreview = ai.preview;
+  const aiOnFrame = aiPreview && aiPreview.series_id === seriesId && frame >= aiPreview.frame_start && frame <= aiPreview.frame_end;
+  const updateTarget = aiPreview && canUpdateBrush(selectedObject, aiPreview) && !locked.has(selectedObject.id) ? selectedObject : undefined;
+  const layerTool = !aiMode ? tool : ai.mode === 'box' ? 'box' :
+    (ai.seed?.frame === frame && (ai.mode === 'include' || ai.mode === 'exclude')) ? 'point' : 'pan';
+  const closeAi = () => { ai.clear(); setTool('select'); };
+  function adoptMask(update: boolean) {
+    if (!editable || ai.pending || !aiPreview || (update && !updateTarget)) return;
+    const annotation = update && updateTarget ? updateTrackedBrush(updateTarget, aiPreview) : { ...aiPreview, id: crypto.randomUUID() };
+    change(update ? state.annotations.map(a => a.id === annotation.id ? annotation : a) : [...state.annotations, annotation]);
+    setSelected(annotation.id);
+    setHidden(old => { const next = new Set(old); next.delete(annotation.id); return next; });
+    closeAi();
+  }
   const create=(kind:Annotation['tool'],shape:Geometry)=>{
+    if (aiMode) {
+      if (kind === 'box' && 'w' in shape) ai.box(frame, shape);
+      if (kind === 'point' && 'x' in shape) ai.placePoint(frame, shape.x, shape.y);
+      return;
+    }
     if(!editable||!series)return;const id=crypto.randomUUID();
     const a:Annotation={id,series_id:series.id,tool:kind,geometry:shape,frame_start:frame,frame_end:frame,key_frame_index:frame,window_preset:series.modality==='CT'?JSON.stringify(window??series.default_window):null,part_id:null,sign_tag_ids:[],confidence:null,report_sent_ids:[]};
     change([...state.annotations,a]);setSelected(id);if(kind==='polygon')setTool('select');
   };
   const travel=(back:boolean)=>{if(!editable)return;const from=back?undo:redo,to=back?redo:undo;const next=from.current.pop();if(next){to.current.push(structuredClone(state.annotations));engine.current?.change(next);setHistoryTick(n=>n+1);}};
-  const series=data.series.find(s=>s.id===seriesId);
   const navigate=(delta:number)=>{if(series)setFrame(n=>Math.max(0,Math.min(series.frame_count-1,n+delta)));};
   const submit=async()=>{
     if(submitPending.current||!engine.current||!editable||!navigator.onLine)return;
@@ -147,7 +170,12 @@ function WorkbenchContent({session,data,onExpired}:{session:Session;data:Workben
   };
   return <section className="workbench" tabIndex={0} onKeyDown={e=>{
     if(isTextInput(e.target))return;
-    if(e.key==='Escape'){setFocus(false);setTool('pan');setWindowDrag(true);}
+    if(e.key==='Escape'){ai.clear();setFocus(false);setTool('pan');setWindowDrag(true);}
+    if (aiMode && !e.metaKey && !e.ctrlKey && !e.altKey && ['1','2','3','4','p','z','m','w'].includes(e.key.toLowerCase())) ai.clear();
+    if (aiMode && (e.key === 'Delete' || e.key === 'Backspace')) return;
+    if (aiMode && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault(); if (!e.shiftKey && !ai.pending) ai.undoPoint(); return;
+    }
     if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&['1','2','3','4'].includes(e.key)&&editable){const next=({1:'box',2:'brush',3:'polygon',4:'point'} as const)[e.key as '1'|'2'|'3'|'4'];if(next!=='brush'||(geometry?.row_spacing&&geometry?.column_spacing))setTool(next);}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&editable){e.preventDefault();travel(!e.shiftKey);}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(editable)void engine.current?.saveNow();}
@@ -166,14 +194,20 @@ function WorkbenchContent({session,data,onExpired}:{session:Session;data:Workben
       <SaveIndicator compact disabled={submitting} state={state} engine={engine.current} onAdopt={()=>{undo.current=[];redo.current=[];setSelected(undefined);setHistoryTick(n=>n+1);}}/>
       <HistoryPanel caseId={caseId} token={session.token} version={state.version} current={state.annotations} onExpired={()=>{void engine.current?.dispose().then(()=>onExpired?.());}} onPreview={value=>{setHistory(value);setSelected(undefined);setTool('pan');}}/>
       <Button type="primary" loading={submitting} disabled={!editable||['offline','conflict','blocked','loading','error'].includes(state.status)} onClick={()=>void submit()}>提交审核</Button>
-    </>} toolbar={series ? <ViewerToolbar tool={tool} windowDrag={windowDrag} onTool={setTool} onWindowDrag={()=>{setTool('pan');setWindowDrag(true);}} drawing editable={editable} calibrated={!!geometry?.row_spacing&&!!geometry?.column_spacing} window={window} modality={series.modality} onWindow={setWindow} diameter={diameter} onDiameter={setDiameter} erase={erase} onErase={setErase} freehand={freehand} onFreehand={setFreehand} canUndo={!!undo.current.length} canRedo={!!redo.current.length} onUndo={()=>travel(true)} onRedo={()=>travel(false)} opacity={opacity} onOpacity={setOpacity}/> : null} focus={focus} onFocus={setFocus} left={<Tabs defaultActiveKey="report" items={[
+    </>} toolbar={series ? <ViewerToolbar tool={tool} windowDrag={windowDrag} aiMode={aiMode} aiBusy={!!ai.pending} onAi={ai.available ? () => {
+      if (aiMode) closeAi(); else { ai.setMode('box'); setTool('pan'); }
+    } : undefined} onTool={next => { ai.clear(); setTool(next); }} onWindowDrag={()=>{ai.clear();setTool('pan');setWindowDrag(true);}} drawing editable={editable} calibrated={!!geometry?.row_spacing&&!!geometry?.column_spacing} window={window} modality={series.modality} onWindow={setWindow} diameter={diameter} onDiameter={setDiameter} erase={erase} onErase={setErase} freehand={freehand} onFreehand={setFreehand} canUndo={!!undo.current.length} canRedo={!!redo.current.length} onUndo={()=>travel(true)} onRedo={()=>travel(false)} opacity={opacity} onOpacity={setOpacity}/> : null} focus={focus} onFocus={setFocus} left={<Tabs defaultActiveKey="report" items={[
       {key:'report',label:'报告',children:data.sentences.length?<><p className="panel-hint">{selectedObject?'点击句子关联当前对象，再次点击取消':'选择对象后可关联报告句'}</p><ol className="workbench-report">{data.sentences.map(sentence=>{const linked=selectedObject?.report_sent_ids.includes(sentence.idx),candidate=candidates.some(c=>c.idx===sentence.idx);return <li id={`report-sentence-${sentence.idx}`} key={sentence.idx} data-linked={!!linked} data-candidate={candidate&&!linked} style={{borderLeftColor:linked?objectColor(objectIndex(selected??'')):undefined}}><button type="button" className="report-sentence" disabled={!selectedObject||!editable||locked.has(selectedObject.id)} onClick={()=>{if(selectedObject){const ids=selectedObject.report_sent_ids.filter(v=>v!==-1);change(state.annotations.map(a=>a.id===selectedObject.id?{...a,report_sent_ids:ids.includes(sentence.idx)?ids.filter(v=>v!==sentence.idx):[...ids,sentence.idx]}:a));}}}><span className="sentence-number">{`[${sentence.idx}]`}</span><span>{sentence.text}</span></button>{candidate&&!linked&&<span className="candidate-label">候选</span>}<div className="report-object-links">{displayAnnotations.filter(a=>a.report_sent_ids.includes(sentence.idx)).map(a=><button type="button" key={a.id} onClick={()=>select(a.id)} style={{color:objectColor(objectIndex(a.id))}}>对象 {objectIndex(a.id)+1}</button>)}</div></li>;})}</ol></>:<Empty description="暂无报告"/>},
       {key:'clinical',label:'临床',children:<><p>{data.case.age_band||'年龄未填写'} · {data.case.sex||'性别未填写'}</p><p>{data.case.clinical_text||'暂无临床信息'}</p><p>{data.case.confirm_method}</p></>},
       {key:'attachments',label:'附件',children:<AttachmentPreview token={session.token} caseId={caseId} attachments={data.attachments} onExpired={()=>{void engine.current?.dispose().then(()=>onExpired?.());}}/>},
     ]}/>} right={<AnnotationPanel colorIds={objectIds.current} annotations={displayAnnotations} selected={selected} dictionary={dictionary} system={data.case.system_code} series={data.series} frame={frame} disabled={!editable} hidden={hidden} locked={locked} onSelect={select} onChange={change} onHidden={id=>toggle(setHidden,id)} onLocked={id=>toggle(setLocked,id)} onFrame={setFrame}/> }>
       {series?<>
       <div className="viewport-stage" onWheel={e=>{if(series.frame_count>1&&e.deltaY)navigate(e.deltaY>0?1:-1);}}><SeriesNavigation series={data.series} selected={series} frame={frame} onFrame={setFrame} annotatedFrames={displayAnnotations.filter(a=>a.series_id===seriesId).map(a=>({frame:a.key_frame_index,color:objectColor(objectIndex(a.id)),number:objectIndex(a.id)+1}))} onSeries={id=>{const next=data.series.find(s=>s.id===id)!;setSeriesId(id);setFrame(0);setWindow(next.default_window);setTool('pan');setWindowDrag(true);}}/>
-      <FramePane key={`${caseId}:${seriesId}:${frame}:${JSON.stringify(window)}:${session.token}`} token={session.token} data={data} series={series} frame={frame} window={window} onGeometry={setGeometry} windowDrag={windowDrag} onWindow={setWindow} onExpired={()=>{void engine.current?.dispose().then(()=>onExpired?.());}} layer={{annotations:displayAnnotations.filter(a=>a.series_id===seriesId),colorIds:objectIds.current,opacity:opacity/100,selected,hidden,locked:history?new Set(displayAnnotations.map(a=>a.id)):locked,tool,diameter,erase,freehand,disabled:!editable&&!history,onSelect:selectFromCanvas,onDelete:deleteObject,onCreate:create,onChange:(id,shape)=>change(state.annotations.map(a=>a.id===id?{...a,geometry:shape}:a))}}/></div>
+      <FramePane key={`${caseId}:${seriesId}:${frame}:${JSON.stringify(window)}:${session.token}`} token={session.token} data={data} series={series} frame={frame} window={window} onGeometry={setGeometry} windowDrag={windowDrag} onWindow={setWindow} onExpired={()=>{void engine.current?.dispose().then(()=>onExpired?.());}} layer={{createNew:aiMode,aiMode,comparison:aiOnFrame && ai.visible ? [aiPreview!] : [],comparisonColor:'#FFD65A',
+        hintPoints:ai.visible && ai.seed?.frame === frame ? ai.seed.points : undefined,
+        annotations:displayAnnotations.filter(a=>a.series_id===seriesId && !(aiOnFrame && a.id === updateTarget?.id)),colorIds:objectIds.current,opacity:opacity/100,selected,hidden,locked:history?new Set(displayAnnotations.map(a=>a.id)):locked,tool:layerTool,diameter,erase,freehand,disabled:!!ai.pending||(!editable&&!history),onSelect:selectFromCanvas,onDelete:deleteObject,onCreate:create,onChange:(id,shape)=>change(state.annotations.map(a=>a.id===id?{...a,geometry:shape}:a))}}/>
+      <TrackingPanel ai={ai} frame={frame} count={series.frame_count} updateNumber={updateTarget ? objectIndex(updateTarget.id) + 1 : undefined} onFrame={setFrame} onAdopt={adoptMask} onClose={closeAi}/>
+      </div>
       <footer className="viewer-status"><span>{history?'历史只读':editable?'标注模式':'标注只读'} · 滚轮翻层 · 中键平移 · 空白处右键缩放</span><span>{geometry&&(!geometry.row_spacing||!geometry.column_spacing)?'缺少像素间距，毫米画笔和测量不可用':`${displayAnnotations.length} 个对象`}</span></footer>
       </>:<Empty description="病例暂无可阅片序列"/>}
     </WorkspaceLayout>

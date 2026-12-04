@@ -15,11 +15,13 @@ export function ViewerToolbar(p: {
   window: FrameWindow | null; modality: string; onWindow(value: FrameWindow): void;
   diameter?: number; onDiameter?(value: number): void; erase?: boolean; onErase?(value: boolean): void; freehand?: boolean; onFreehand?(value: boolean): void;
   canUndo?: boolean; canRedo?: boolean; onUndo?(): void; onRedo?(): void;
+  aiMode?: boolean; aiBusy?: boolean; onAi?(): void;
   opacity?: number; onOpacity?(value: number): void;
 }) {
   const [help, setHelp] = useState(false);
   const [center, setCenter] = useState<number | null>(p.window?.center ?? null), [width, setWidth] = useState<number | null>(p.window?.width ?? null);
   return <><div className="viewer-toolbar" role="toolbar" aria-label="影像工具栏">
+    {p.onAi && <Button title="AI 框选与跨层追踪" aria-label="AI 框选与跨层追踪" aria-pressed={!!p.aiMode} type={p.aiMode ? "primary" : "default"} disabled={!p.editable || p.aiBusy} onClick={p.onAi}>AI</Button>}
     {p.drawing && <div className="viewer-tool-group" aria-label="标注工具">{toolDefinitions.map(t => <ToolButton key={t.id} label={t.label} icon={t.id} shortcut={t.key} active={!p.windowDrag && p.tool === t.id} disabled={p.disabled || !p.editable || (t.id === 'brush' && !p.calibrated)} onClick={() => p.onTool(t.id)} />)}</div>}
     <div className="viewer-tool-group" aria-label="阅片工具">
       <ToolButton label={p.drawing ? '选择 / 调整' : '选择只读对象'} icon="select" active={!p.windowDrag && p.tool === 'select'} disabled={p.disabled} onClick={() => p.onTool('select')} />
