@@ -36,6 +36,32 @@ try:
         assert len(paths) == count
         hashes = docker('exec', cid, 'sha256sum', *paths).splitlines()
         assert all(line.split()[0] == expected_hash for line in hashes)
+    sanitizer_paths = docker('exec', cid, 'find', '/usr/share/elasticsearch/modules', '-type', 'f',
+                             '-name', 'owasp-java-html-sanitizer-*.jar').splitlines()
+    assert sanitizer_paths == ['/usr/share/elasticsearch/modules/x-pack-watcher/owasp-java-html-sanitizer-20211018.2.jar']
+    assert docker('exec', cid, 'sha256sum', *sanitizer_paths).split()[0] == 'f313f1d6ae849a18f5122dbef8126dc379ec86cef2dcf8192b478170c7eaf155'
+    sanitizer_classpath = list(sanitizer_paths)
+    # The sanitizer release loads both shims by name while initialising; without them Watcher fails at first use.
+    for name, expected_hash in (
+        ('java8-shim-20260101.1.jar', 'b5d5b10afd2ab1899bd9a859d1d7b59b49e438dab18a7c95d85ac71c1329932a'),
+        ('java10-shim-20260101.1.jar', '9c20befbc7003af4dee3970fd1f9d01f252d2be9835235509038419fcb68da1d'),
+    ):
+        paths = docker('exec', cid, 'find', '/usr/share/elasticsearch/modules', '-type', 'f',
+                       '-name', name.replace('20260101.1', '*')).splitlines()
+        assert paths == [f'/usr/share/elasticsearch/modules/x-pack-watcher/{name}']
+        assert docker('exec', cid, 'sha256sum', *paths).split()[0] == expected_hash
+        sanitizer_classpath += paths
+    # The base image pins its OpenSSL 4 packages by version, so the Dockerfile has to release and raise them.
+    world = docker('exec', cid, 'cat', '/etc/apk/world').split()
+    assert not any(entry.startswith(('openssl-4.0-libcrypto=', 'openssl-4.0-libssl=')) for entry in world)
+    def package_version(entry):
+        name, version, _build = entry.rsplit('-', 2)
+        return name, tuple(int(part) for part in version.split('.'))
+    openssl = dict(package_version(entry) for entry in docker('exec', cid, 'apk', 'info', '-v').split()
+                   if entry.startswith(('openssl-3.5-lib', 'openssl-4.0-lib')))
+    for name, fixed in (('openssl-3.5-libcrypto', (3, 5, 10)), ('openssl-3.5-libssl', (3, 5, 10)),
+                        ('openssl-4.0-libcrypto', (4, 0, 4)), ('openssl-4.0-libssl', (4, 0, 4))):
+        assert openssl.get(name, ()) >= fixed, (name, openssl.get(name))
 
     with tempfile.TemporaryDirectory(prefix='miap-jackson-check-') as directory:
         def archive(path, name):
@@ -85,6 +111,37 @@ class DependencySmoke {
         docker('exec', cid, '/usr/share/elasticsearch/jdk/bin/java', '-cp', classpath, '/tmp/DependencySmoke.java')
         with archive(jsoup_paths[0], 'jsoup.jar') as jsoup:
             assert b'version=1.23.2' in jsoup.read('META-INF/maven/org.jsoup/jsoup/pom.properties')
+        with archive(sanitizer_paths[0], 'sanitizer.jar') as sanitizer:
+            assert b'version=20260101.1' in sanitizer.read('META-INF/maven/com.googlecode.owasp-java-html-sanitizer/owasp-java-html-sanitizer/pom.properties')
+        # Call the replaced library the way the Watcher email HTML sanitizer does, on the image's JVM.
+        source.write_text('''
+import org.owasp.html.CssSchema;
+import org.owasp.html.HtmlPolicyBuilder;
+import org.owasp.html.PolicyFactory;
+class SanitizerSmoke {
+    public static void main(String[] args) {
+        PolicyFactory policy = new HtmlPolicyBuilder()
+                .allowElements("a", "b", "span")
+                .allowAttributes("href", "title").onElements("a")
+                .disallowAttributes("target").onElements("a")
+                .allowStandardUrlProtocols()
+                .allowUrlProtocols("cid")
+                .requireRelNofollowOnLinks()
+                .allowStyling(CssSchema.DEFAULT)
+                .allowWithoutAttributes("span")
+                .disallowElements("script")
+                .toFactory();
+        String clean = policy.sanitize("<b>synthetic</b><a href=\\"https://example.invalid/\\" target=\\"_blank\\">link</a>"
+                + "<a href=\\"javascript:alert(1)\\">bad</a><span style=\\"color:red\\">styled</span><script>alert(2)</script>");
+        if (!clean.contains("<b>synthetic</b>") || !clean.contains("rel=\\"nofollow\\"") || !clean.contains("color:red")
+                || clean.contains("javascript:") || clean.contains("<script") || clean.contains("target=")) {
+            throw new AssertionError("Sanitizer output unexpected: " + clean);
+        }
+    }
+}
+''')
+        docker('cp', str(source), f'{cid}:/tmp/SanitizerSmoke.java')
+        docker('exec', cid, '/usr/share/elasticsearch/jdk/bin/java', '-cp', ':'.join(sanitizer_classpath), '/tmp/SanitizerSmoke.java')
         with archive('/usr/share/elasticsearch/modules/x-pack-sql/jackson-core-2.21.8.jar', 'core.jar') as core:
             expected = {n: core.read(n) for n in core.namelist() if not n.endswith('/')}
         for i, path in enumerate((
@@ -142,6 +199,6 @@ class DependencySmoke {
     assert 'MIAP synthetic smoke' in attachment['attachment']['content']
     assert attachment['attachment']['title'] == 'Synthetic attachment'
     assert 'data' not in attachment
-    print('PASS: non-root ES startup, Guava, failureaccess, LZ4, Jackson and jsoup payloads, LZ4 round-trip, flushed source readback, JSON index/search, SQL and HTML attachment extraction')
+    print('PASS: non-root ES startup, Guava, failureaccess, LZ4, Jackson, jsoup and HTML sanitizer payloads, Watcher-style sanitizer calls, OpenSSL package versions, LZ4 round-trip, flushed source readback, JSON index/search, SQL and HTML attachment extraction')
 finally:
     docker('rm', '-f', cid)

@@ -119,7 +119,7 @@ jobs:
           - service: minio
             image: miap/minio:2026-11-23-hardened
             source: cgr.dev/chainguard/minio
-            digest: sha256:f6243be11aaaa2fe654d260558e2b3fcef50135e78a3abfd0db802b13444f059
+            digest: sha256:33c0bd052ced5ed23feb802e08c43dc241129ceeccec4182be87fdfb7cccfcf7
             context: .
             dockerfile: docker/minio/Dockerfile
           - service: redis
