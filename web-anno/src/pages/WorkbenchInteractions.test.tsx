@@ -5,8 +5,10 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {WorkbenchPage} from './WorkbenchPage';
 import {viewerApi} from '../viewer/api';
 import {taxonomyApi} from '../taxonomy/api';
+import {aiApi} from '../ai/api';
 import {mountFrame} from '../viewer/cornerstone';
 import {annotations,data} from '../../../test/fixtures/synthetic/viewer-interactions';
+vi.mock('../ai/api',()=>({aiApi:{availability:vi.fn().mockResolvedValue(false),segment:vi.fn()}}));
 vi.mock('../annotations/useAnnotations',()=>({useAnnotations:()=>{
  const [items,setItems]=useState(annotations);
  const engine=useRef({change:setItems,saveNow:vi.fn()});
@@ -14,7 +16,7 @@ vi.mock('../annotations/useAnnotations',()=>({useAnnotations:()=>{
 }}));
 vi.mock('../viewer/cornerstone',()=>({mountFrame:vi.fn()}));
 const controls={geometry:{width:640,height:480,row_spacing:1,column_spacing:1},toCanvas:(x:number,y:number):[number,number]=>[x,y],toImage:(x:number,y:number):[number,number]=>[x,y],subscribe:()=>()=>{},zoom:vi.fn(),pan:vi.fn(),reset:vi.fn(),dispose:vi.fn()};
-beforeEach(()=>{vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(null);vi.spyOn(viewerApi,'workbench').mockResolvedValue(data);vi.spyOn(viewerApi,'clearPreloads').mockImplementation(()=>{});vi.spyOn(taxonomyApi,'tree').mockResolvedValue({tree:[],sign_tags:[]});vi.mocked(mountFrame).mockResolvedValue(controls);});
+beforeEach(()=>{vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(null);vi.spyOn(viewerApi,'workbench').mockResolvedValue(data);vi.spyOn(viewerApi,'clearPreloads').mockImplementation(()=>{});vi.spyOn(taxonomyApi,'tree').mockResolvedValue({tree:[],sign_tags:[]});vi.mocked(mountFrame).mockResolvedValue(controls);vi.mocked(aiApi.availability).mockResolvedValue(false);});
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
 const show=()=>render(<MemoryRouter initialEntries={['/workbench/case']}><Routes><Route path="/workbench/:caseId" element={<WorkbenchPage session={{token:'synthetic',role:'member',quals:{}}}/>}/></Routes></MemoryRouter>);
 it('keeps object identity across delete/undo and prevents locked or text-focused deletion',async()=>{
